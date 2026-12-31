@@ -1,0 +1,230 @@
+diff --git a/serde_with/CHANGELOG.md b/serde_with/CHANGELOG.md
+index 45f4127..7ed4070 100644
+--- a/serde_with/CHANGELOG.md
++++ b/serde_with/CHANGELOG.md
+@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ## [Unreleased]
+ 
++### Added
++
++* Add `BoolFromAny` to deserialize booleans from boolean, numeric, or numeric-string values.
++
+ ## [3.25.0] - 2026-11-19
+ 
+ ### Added
+diff --git a/serde_with/src/de/impls.rs b/serde_with/src/de/impls.rs
+index 0d9b431..12f7115 100644
+--- a/serde_with/src/de/impls.rs
++++ b/serde_with/src/de/impls.rs
+@@ -2245,4 +2245,103 @@ impl<'de> DeserializeAs<'de, bool> for BoolFromInt<Flexible> {
+     }
+ }
+ 
++impl<'de> DeserializeAs<'de, bool> for BoolFromAny {
++    fn deserialize_as<D>(deserializer: D) -> Result<bool, D::Error>
++    where
++        D: Deserializer<'de>,
++    {
++        struct BoolFromAnyVisitor;
++
++        impl Visitor<'_> for BoolFromAnyVisitor {
++            type Value = bool;
++
++            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
++                formatter.write_str("a boolean or the number 0 or 1")
++            }
++
++            fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E>
++            where
++                E: DeError,
++            {
++                Ok(value)
++            }
++
++            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E>
++            where
++                E: DeError,
++            {
++                match value {
++                    0 => Ok(false),
++                    1 => Ok(true),
++                    _ => Err(DeError::custom("the number is neither 1 nor 0")),
++                }
++            }
++
++            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
++            where
++                E: DeError,
++            {
++                match value {
++                    0 => Ok(false),
++                    1 => Ok(true),
++                    _ => Err(DeError::custom("the number is neither 1 nor 0")),
++                }
++            }
++
++            fn visit_i128<E>(self, value: i128) -> Result<Self::Value, E>
++            where
++                E: DeError,
++            {
++                match value {
++                    0 => Ok(false),
++                    1 => Ok(true),
++                    _ => Err(DeError::custom("the number is neither 1 nor 0")),
++                }
++            }
++
++            fn visit_u128<E>(self, value: u128) -> Result<Self::Value, E>
++            where
++                E: DeError,
++            {
++                match value {
++                    0 => Ok(false),
++                    1 => Ok(true),
++                    _ => Err(DeError::custom("the number is neither 1 nor 0")),
++                }
++            }
++
++            fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
++            where
++                E: DeError,
++            {
++                match value {
++                    0.0 => Ok(false),
++                    1.0 => Ok(true),
++                    _ => Err(DeError::custom("the number is neither 1 nor 0")),
++                }
++            }
++
++            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
++            where
++                E: DeError,
++            {
++                match value.parse::<f64>() {
++                    Ok(0.0) => Ok(false),
++                    Ok(1.0) => Ok(true),
++                    _ => Err(DeError::custom("the string is not a numeric 0 or 1")),
++                }
++            }
++
++            fn visit_string<E>(self, value: String) -> Result<Self::Value, E>
++            where
++                E: DeError,
++            {
++                self.visit_str(&value)
++            }
++        }
++
++        deserializer.deserialize_any(BoolFromAnyVisitor)
++    }
++}
++
+ // endregion
+diff --git a/serde_with/src/guide/serde_as_transformations.md b/serde_with/src/guide/serde_as_transformations.md
+index c5b60c6..99488c0 100644
+--- a/serde_with/src/guide/serde_as_transformations.md
++++ b/serde_with/src/guide/serde_as_transformations.md
+@@ -101,6 +101,21 @@ b: bool,
+ "b": 1,
+ ```
+ 
++## `bool` from any supported JSON primitive
++
++[`BoolFromAny`] deserializes booleans directly and accepts numeric values `0` and `1`, including
++numeric strings such as `"0.0"` and `"1.0"`. Other numbers and strings are errors. Since this
++transformation uses `deserialize_any`, it is intended for self-describing formats.
++
++```ignore
++// Rust
++#[serde_as(as = "BoolFromAny")]
++b: bool,
++
++// JSON
++"b": "1.0",
++```
++
+ ## Borrow from the input for `Cow` type
+ 
+ The types `Cow<'_, str>`, `Cow<'_, [u8]>`, or `Cow<'_, [u8; N]>` can borrow from the input, avoiding extra copies.
+diff --git a/serde_with/src/lib.rs b/serde_with/src/lib.rs
+index 8cfd211..979fdad 100644
+--- a/serde_with/src/lib.rs
++++ b/serde_with/src/lib.rs
+@@ -2526,6 +2526,31 @@ pub struct MapSkipError<K, V, I = ()>(PhantomData<(K, V, I)>);
+ /// ```
+ pub struct BoolFromInt<S: formats::Strictness = formats::Strict>(PhantomData<S>);
+ 
++/// Deserialize a boolean from booleans, numbers, or numeric strings
++///
++/// `BoolFromAny` accepts `true` and `false` directly. It accepts the numeric values 0 and 1,
++/// including their string forms, and maps them to `false` and `true`. Other numbers and strings
++/// produce an error. This transformation is intended for self-describing formats because it uses
++/// Serde's `deserialize_any` method.
++///
++/// # Examples
++///
++/// ```rust
++/// # #[cfg(feature = "macros")] {
++/// # use serde::Deserialize;
++/// # use serde_json::json;
++/// # use serde_with::{serde_as, BoolFromAny};
++/// #
++/// #[serde_as]
++/// #[derive(Debug, PartialEq, Deserialize)]
++/// struct Data(#[serde_as(as = "BoolFromAny")] bool);
++///
++/// assert_eq!(Data(true), serde_json::from_value(json!("1.0")).unwrap());
++/// assert_eq!(Data(false), serde_json::from_value(json!(0)).unwrap());
++/// # }
++/// ```
++pub struct BoolFromAny;
++
+ /// De/Serialize a delimited collection using [`Display`] and [`FromStr`] implementation
+ ///
+ /// `StringWithSeparator` takes a second type, which needs to implement [`Display`]+[`FromStr`] and constitutes the inner type of the collection.
+diff --git a/serde_with/tests/serde_as/lib.rs b/serde_with/tests/serde_as/lib.rs
+index 72a9212..e5f9f85 100644
+--- a/serde_with/tests/serde_as/lib.rs
++++ b/serde_with/tests/serde_as/lib.rs
+@@ -31,7 +31,7 @@ use expect_test::expect;
+ use serde::{Deserialize, Serialize};
+ use serde_with::{
+     formats::{CommaSeparator, Flexible, Strict},
+-    serde_as, BoolFromInt, BytesOrString, DisplayFromStr, IfIsHumanReadable, Map,
++    serde_as, BoolFromAny, BoolFromInt, BytesOrString, DisplayFromStr, IfIsHumanReadable, Map,
+     NoneAsEmptyString, NoneAsZero, OneOrMany, Same, Seq, StringWithSeparator,
+ };
+ use std::{
+@@ -1643,6 +1643,31 @@ fn test_boolfromint() {
+     );
+ }
+ 
++#[test]
++fn test_boolfromany() {
++    #[serde_as]
++    #[derive(Debug, Deserialize, PartialEq)]
++    struct S(#[serde_as(as = "BoolFromAny")] bool);
++
++    for (input, expected) in [
++        ("true", true),
++        ("false", false),
++        ("1", true),
++        ("0", false),
++        ("1.0", true),
++        ("0.0", false),
++        ("\"1\"", true),
++        ("\"0.0\"", false),
++        ("\"1.0\"", true),
++    ] {
++        assert_eq!(S(expected), serde_json::from_str(input).unwrap(), "{input}");
++    }
++
++    for input in ["2", "-1", "2.0", "\"2\"", "\"true\"", "null"] {
++        assert!(serde_json::from_str::<S>(input).is_err(), "{input}");
++    }
++}
++
+ #[test]
+ fn test_none_as_zero() {
+     use core::num::{NonZeroI16, NonZeroI64, NonZeroU32, NonZeroU8, NonZeroUsize};
